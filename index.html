@@ -254,6 +254,7 @@ let messages = [];
 let abortCtl = null;
 let pollTimer = null;
 let lastSig = "";
+let loadSeq = 0;
 
 /* ── 유틸 ── */
 function esc(s){return String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -440,7 +441,7 @@ async function send(){
   if(wantsGpt||wantsGem){ setStatus("wait","응답 대기"); showTyping([wantsGpt?"ChatGPT":"", wantsGem?"Gemini":""].filter(Boolean)); }
 
   try{
-    const d = await api({action:"send", room_id:room, sender:"희재", content:text, client:"web"}, {timeout:180000});
+    const d = await api({action:"send", room_id:room, sender:" 희재".trim(), content:text, client:"web"}, {timeout:180000});
     messages = messages.filter(m=>m.id!==optimistic.id).concat(d.messages||[]);
     messages.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
     render(true);
@@ -529,9 +530,10 @@ document.querySelectorAll(".chip").forEach(chip=>{
 $("newAgenda").addEventListener("click", async ()=>{
   if(busy) return;
   if(!confirm("새 안건을 시작할까요?\n지금 대화는 저장된 채로 새 방이 열립니다.")) return;
+  clearTimeout(pollTimer); loadSeq++;
   try{
     const d = await api({action:"clear", room_id:room}, {timeout:20000});
-    room = d.room_id; localStorage.setItem(LS_ROOM, room);
+    room = d.room_id; loadSeq++; localStorage.setItem(LS_ROOM, room);
     $("roomLabel").textContent = room;
     messages = d.messages || []; render(true);
     toast("새 안건을 시작했습니다");
