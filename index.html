@@ -200,7 +200,7 @@
       <button class="btn danger" id="stopBtn">■ 긴급 중지</button>
       <button class="btn" id="refreshBtn" style="margin-left:auto">↻</button>
     </div>
-    <div class="roomline"><b>안건</b><span class="rid" id="roomLabel">main</span></div>
+    <div class="roomline"><b>안건</b><span class="rid" id="roomLabel">기본 안건</span></div>
   </header>
 
   <main id="feed">
@@ -248,6 +248,7 @@ const LS_PIN = "office_chat_pin";
 const LS_ROOM = "office_chat_room";
 
 const $ = (id) => document.getElementById(id);
+const roomLabel = (r) => (r === "main" ? "기본 안건" : r);
 const feed = $("feed"), input = $("input"), sendBtn = $("sendBtn");
 let pin = localStorage.getItem(LS_PIN) || "";
 let room = localStorage.getItem(LS_ROOM) || "main";
@@ -420,7 +421,7 @@ async function load({quiet=false}={}){
     messages = d.messages || [];
     room = d.room_id || room;
     localStorage.setItem(LS_ROOM, room);
-    $("roomLabel").textContent = room;
+    $("roomLabel").textContent = roomLabel(room);
     render(true);
     setStatus("on", paused ? "중지됨" : "연결됨");
   }catch(e){
@@ -540,7 +541,7 @@ $("newAgenda").addEventListener("click", async ()=>{
   try{
     const d = await api({action:"clear", room_id:room}, {timeout:20000});
     room = d.room_id; loadSeq++; localStorage.setItem(LS_ROOM, room);
-    $("roomLabel").textContent = room;
+    $("roomLabel").textContent = roomLabel(room);
     messages = d.messages || []; render(true);
     toast("새 안건을 시작했습니다");
   }catch(e){ toast("새 안건 실패: "+e.message); }
@@ -572,7 +573,7 @@ $("pinBtn").addEventListener("click", ()=>unlock($("pinInput").value));
 
 /* ── 시작 ── */
 (async function boot(){
-  $("roomLabel").textContent = room;
+  $("roomLabel").textContent = roomLabel(room);
   if(pin){
     const ok = await unlock(pin);
     if(!ok){ /* 게이트 유지 */ }
