@@ -143,8 +143,9 @@
   textarea{
     flex:1;resize:none;background:#161d26;border:1px solid var(--line);color:var(--txt);
     border-radius:14px;padding:11px 13px;font-size:15px;line-height:1.45;max-height:132px;
-    font-family:inherit;outline:none;
+    font-family:inherit;outline:none;overflow-y:auto;scrollbar-width:none;
   }
+  textarea::-webkit-scrollbar{display:none}
   textarea:focus{border-color:#3b4a5f}
   textarea::placeholder{color:#5f6b7d}
   .send{
@@ -252,6 +253,7 @@ let busy = false;
 let messages = [];
 let abortCtl = null;
 let pollTimer = null;
+let lastSig = "";
 
 /* ── 유틸 ── */
 function esc(s){return String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -326,8 +328,11 @@ function setStatus(kind, text){
 }
 
 /* ── 렌더 ── */
-function render(){
+function render(force){
   const emptyEl = $("emptyState");
+  const sig = messages.map(m=>m.id).join("|");
+  if(!force && sig === lastSig) return;
+  lastSig = sig;
   feed.querySelectorAll(".msg,.sysline,.day,.typing").forEach(n=>n.remove());
   if(!messages.length){ if(emptyEl) emptyEl.style.display=""; return; }
   if(emptyEl) emptyEl.style.display="none";
@@ -438,7 +443,7 @@ async function send(){
     const d = await api({action:"send", room_id:room, sender:"희재", content:text, client:"web"}, {timeout:180000});
     messages = messages.filter(m=>m.id!==optimistic.id).concat(d.messages||[]);
     messages.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
-    render();
+    render(true);
     if(wantsLulu) copyText(agendaDigest(null), "루루에게 전달할 요약을 복사했습니다. 피클 앱에 붙여넣으세요.");
     if(d.errors){
       const names=Object.keys(d.errors).map(k=>k==="chatgpt"?"ChatGPT":"Gemini").join("·");
@@ -449,7 +454,7 @@ async function send(){
     }
   }catch(e){
     messages = messages.filter(m=>m.id!==optimistic.id);
-    render();
+    render(true);
     if(e&&e.status===401){ lock(); }
     else toast("전송 실패: "+e.message, 4000);
     setStatus("off","전송 실패");
@@ -528,7 +533,7 @@ $("newAgenda").addEventListener("click", async ()=>{
     const d = await api({action:"clear", room_id:room}, {timeout:20000});
     room = d.room_id; localStorage.setItem(LS_ROOM, room);
     $("roomLabel").textContent = room;
-    messages = d.messages || []; render();
+    messages = d.messages || []; render(true);
     toast("새 안건을 시작했습니다");
   }catch(e){ toast("새 안건 실패: "+e.message); }
 });
