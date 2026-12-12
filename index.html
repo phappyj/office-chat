@@ -410,15 +410,18 @@ function copyForLulu(m){ copyText(agendaDigest(m), "루루에게 전달할 요�
 /* ── 흐름 ── */
 async function load({quiet=false}={}){
   if(paused) return;
+  const askedRoom = room, mySeq = ++loadSeq;
   try{
-    const d = await api({action:"list", room_id:room}, {timeout:20000});
+    const d = await api({action:"list", room_id:askedRoom}, {timeout:20000});
+    if(mySeq !== loadSeq || askedRoom !== room) return;
     messages = d.messages || [];
     room = d.room_id || room;
     localStorage.setItem(LS_ROOM, room);
     $("roomLabel").textContent = room;
-    render();
+    render(true);
     setStatus("on", paused ? "중지됨" : "연결됨");
   }catch(e){
+    if(mySeq !== loadSeq) return;
     if(e&&e.status===401){ lock(); return; }
     setStatus("off","연결 끊김");
     if(!quiet) toast("연결에 실패했습니다: "+e.message);
@@ -441,7 +444,7 @@ async function send(){
   if(wantsGpt||wantsGem){ setStatus("wait","응답 대기"); showTyping([wantsGpt?"ChatGPT":"", wantsGem?"Gemini":""].filter(Boolean)); }
 
   try{
-    const d = await api({action:"send", room_id:room, sender:" 희재".trim(), content:text, client:"web"}, {timeout:180000});
+    const d = await api({action:"send", room_id:room, sender:"희재", content:text, client:"web"}, {timeout:180000});
     messages = messages.filter(m=>m.id!==optimistic.id).concat(d.messages||[]);
     messages.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
     render(true);
