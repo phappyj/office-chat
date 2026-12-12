@@ -119,7 +119,8 @@
   .typing i:nth-child(3){animation-delay:.3s}
   @keyframes bounce{0%,100%{transform:translateY(0);opacity:.4}50%{transform:translateY(-4px);opacity:1}}
   .empty{text-align:center;color:#6b7789;font-size:13px;padding:38px 18px;line-height:1.8}
-  .empty b{color:#9aa8bb;display:block;margin-bottom:6px;font-size:14px}
+  .empty .empty-title{color:#9aa8bb;display:block;margin-bottom:8px;font-size:14px;font-weight:700}
+  .empty b{color:#b6c2d1;font-weight:700}
 
   /* ── 하단 입력 ── */
   footer{
@@ -200,7 +201,7 @@
 
   <main id="feed">
     <div class="empty" id="emptyState">
-      <b>아직 대화가 없습니다</b>
+      <span class="empty-title">아직 대화가 없습니다</span>
       아래 <b>@ChatGPT</b> 또는 <b>@전체</b>를 눌러 첫 안건을 던져보세요.
     </div>
   </main>
