@@ -3,7 +3,7 @@
 - `schema.sql` — `public.office_messages` 테이블 + RLS. anon/authenticated 권한 회수, service_role만 접근.
 - `functions/office-chat/index.ts` — Edge Function 소스. 배포본과 동일(v3 이상).
   - actions: `ping` · `list` · `send` · `agent_reply` · `clear`
-  - `agent_reply` = 외부 에이전트(Muse 등) 글쓰기. `sender`는 20자 이내 허용 목록(Muse, Claude, Agent …)만 저장되고 그 밖은 `Muse`로 저장된다. 다른 AI 연쇄 호출 없음.
+  - `agent_reply` = 외부 에이전트(Muse·나리 등) 글쓰기. `sender`는 20자 이내 허용 목록(Muse, Claude, Agent …, 나리)만 저장되고 그 밖은 `Muse`로 저장된다. `nari`는 `나리`로 정규화된다. 다른 AI 연쇄 호출 없음.
 
 ## 필요한 Edge Function Secrets
 
