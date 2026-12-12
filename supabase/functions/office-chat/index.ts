@@ -1,5 +1,6 @@
 // OFFICE CHAT — Supabase Edge Function (Deno)
-// 외부 AI 에이전트(ChatGPT·Gemini)와 함께 쓰는 단체 협업방 백엔드.
+// 외부 AI 에이전트(ChatGPT·Gemini·Muse 등)와 함께 쓰는 단체 협업방 백엔드.
+// 외부 에이전트는 action:"agent_reply"로 이 방에 글을 남길 수 있다(다른 AI를 연쇄 호출하지 않는다).
 // 모든 AI API 호출과 DB 접근은 이 함수 안에서만 일어나고, 키는 Edge Function Secrets에만 있다.
 // 프론트엔드에는 PIN과 공개(publishable) 키 외에 아무 비밀도 없다.
 
@@ -22,6 +23,14 @@ const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.7-flash";
 const TABLE = "office_messages";
 const HISTORY_LIMIT = 15;      // AI에게 넘기는 최근 대화 수
 const MAX_MSG_CHARS = 1500;    // 메시지 1건당 잘라 보내는 길이
+const DEFAULT_ROOM = "main";   // 프론트엔드의 기본 안건 방 id
+
+// 외부 에이전트가 쓸 수 있는 발신자 이름(대소문자 무시, 표기는 아래 canonical로 저장).
+// 사용자(희재)·루루 사칭을 막기 위해 목록 밖의 이름은 기본값 'Muse'로 저장된다.
+const AGENT_SENDERS = [
+  "Muse", "Claude", "Agent", "Cursor", "Copilot", "Aider", "Gemini", "ChatGPT", "Grok", "Perplexity",
+];
+const AGENT_SENDER_MAX = 20;    // 발신자 이름 최대 길이
 
 type Row = {
   id: string;
@@ -75,6 +84,38 @@ async function dbInsert(row: {
   if (!res.ok) throw new Error(`db insert ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const rows = (await res.json()) as Row[];
   return rows[0];
+}
+
+// room_id 정규화. 빈 값은 ""(호출부가 최근 방으로 채운다).
+// UI 기본 방과 같은 곳을 가리키는 별칭(default/main/기본)은 main으로 모은다.
+function normalizeRoom(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  const lower = s.toLowerCase();
+  if (lower === "default" || lower === "main" || s === "기본") return DEFAULT_ROOM;
+  if (s.length > 64 || !/^[A-Za-z0-9._-]+$/.test(s)) return "";
+  return s;
+}
+
+// 가장 최근에 메시지가 쌓인 방 id(없으면 null). room_id 생략 시의 기본 방.
+async function dbLatestRoomId(): Promise<string | null> {
+  const res = await rest(`${TABLE}?select=room_id&order=created_at.desc&limit=1`);
+  if (!res.ok) throw new Error(`db latest room ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const rows = (await res.json()) as { room_id?: string }[];
+  const id = rows?.[0]?.room_id ?? "";
+  return id ? String(id) : null;
+}
+
+// 외부 에이전트 발신자 이름: 20자 이내, 허용 목록의 canonical 표기. 목록 밖이면 'Muse'.
+function agentSender(v: unknown): { name: string; warning?: string } {
+  const raw = String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, AGENT_SENDER_MAX);
+  if (!raw) return { name: "Muse" };
+  const hit = AGENT_SENDERS.find((n) => n.toLowerCase() === raw.toLowerCase());
+  if (hit) return { name: hit };
+  return {
+    name: "Muse",
+    warning: `sender '${raw}'는 허용 목록에 없어 'Muse'로 저장했습니다. 허용: ${AGENT_SENDERS.join(", ")}`,
+  };
 }
 
 function trim(s: string, n = MAX_MSG_CHARS) {
@@ -222,8 +263,13 @@ Deno.serve(async (req: Request) => {
   }
 
   const action = String(body.action ?? "list");
-  const requestedRoom = String(body.room_id ?? "").trim();
-  const room = requestedRoom && /^[A-Za-z0-9._-]{1,64}$/.test(requestedRoom) ? requestedRoom : "main";
+  const hasRoomInput = body.room_id !== undefined && String(body.room_id ?? "").trim() !== "";
+  const explicitRoom = normalizeRoom(body.room_id);
+  if (hasRoomInput && !explicitRoom) {
+    return json({ ok: false, error: "room_id 형식이 올바르지 않습니다(영문·숫자·. _ - 64자 이내)." }, 400);
+  }
+  // list·agent_reply는 room_id를 생략하면 가장 최근 방을 쓴다(아래 분기에서 채움).
+  const room = explicitRoom || DEFAULT_ROOM;
 
   try {
     if (action === "ping") {
@@ -233,6 +279,8 @@ Deno.serve(async (req: Request) => {
         models: { chatgpt: OPENAI_MODEL, gemini: GEMINI_MODEL },
         openai_key: OPENAI_KEY ? "set" : "missing",
         gemini_key: GEMINI_KEY ? "set" : "missing",
+        agent_senders: AGENT_SENDERS,
+        actions: ["ping", "list", "send", "agent_reply", "clear"],
       });
     }
 
@@ -243,15 +291,38 @@ Deno.serve(async (req: Request) => {
         room_id: safeRoom,
         sender: "system",
         role: "system",
-        content: "새 안건을 시작했습니다. 참여자: 희재 님 · ChatGPT · Gemini · 루루(Pickle)",
+        content: "새 안건을 시작했습니다. 참여자: 희재 님 · ChatGPT · Gemini · 루루(Pickle) · Muse",
         meta: { kind: "agenda_start" },
       });
       return json({ ok: true, room_id: safeRoom, messages: [sys] });
     }
 
     if (action === "list") {
-      const rows = await dbList(room);
-      return json({ ok: true, room_id: room, messages: rows });
+      const target = explicitRoom || (await dbLatestRoomId()) || DEFAULT_ROOM;
+      const rows = await dbList(target);
+      return json({ ok: true, room_id: target, messages: rows });
+    }
+
+    // 외부 에이전트(Muse 등)의 글쓰기. 다른 AI를 연쇄 호출하지 않는다(무한 루프 방지).
+    if (action === "agent_reply") {
+      const content = String(body.content ?? "").trim();
+      if (!content) return json({ ok: false, error: "빈 메시지" }, 400);
+      if (content.length > 4000) return json({ ok: false, error: "메시지가 너무 깁니다(4000자 이내)" }, 400);
+
+      const { name: sender, warning } = agentSender(body.sender);
+      const target = explicitRoom || (await dbLatestRoomId()) || DEFAULT_ROOM;
+      const row = await dbInsert({
+        room_id: target,
+        sender,
+        role: "assistant",
+        content,
+        meta: {
+          source: "external_agent",
+          agent: sender,
+          client: String(body.client ?? "agent").slice(0, 20),
+        },
+      });
+      return json({ ok: true, room_id: target, sender, message: row, warning });
     }
 
     if (action === "send") {

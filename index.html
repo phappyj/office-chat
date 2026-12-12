@@ -22,6 +22,7 @@
     --gpt:#4ade80;
     --gem:#60a5fa;
     --lulu:#c084fc;
+    --muse:#f472b6;
     --warn:#fbbf24;
     --danger:#f87171;
     --radius:16px;
@@ -81,10 +82,12 @@
   .msg.gpt .av{background:var(--gpt)}
   .msg.gem .av{background:var(--gem)}
   .msg.lulu .av{background:var(--lulu)}
+  .msg.muse .av{background:var(--muse)}
   .msg.me .av{background:#fff;color:#0e1116}
   .msg.gpt .who b{color:var(--gpt)}
   .msg.gem .who b{color:var(--gem)}
   .msg.lulu .who b{color:var(--lulu)}
+  .msg.muse .who b{color:var(--muse)}
   .who b{color:#c7d2e0;font-weight:700}
   .who time{color:#5f6b7d;font-weight:500;font-size:10.5px}
   .bubble{
@@ -96,6 +99,7 @@
   .msg.gpt .bubble{border-color:rgba(74,222,128,.22)}
   .msg.gem .bubble{border-color:rgba(96,165,250,.22)}
   .msg.lulu .bubble{border-color:rgba(192,132,252,.22)}
+  .msg.muse .bubble{border-color:rgba(244,114,182,.24)}
   .msg.me .bubble{
     background:var(--me);border-color:var(--me);color:var(--me-txt);
     border-top-left-radius:var(--radius);border-top-right-radius:5px;
@@ -141,6 +145,7 @@
   .chip.gpt{color:var(--gpt);border-color:rgba(74,222,128,.3)}
   .chip.gem{color:var(--gem);border-color:rgba(96,165,250,.3)}
   .chip.lulu{color:var(--lulu);border-color:rgba(192,132,252,.3)}
+  .chip.muse{color:var(--muse);border-color:rgba(244,114,182,.3)}
   .chip.all{color:var(--warn);border-color:rgba(251,191,36,.3)}
   .composer{display:flex;gap:8px;align-items:flex-end}
   textarea{
@@ -206,7 +211,7 @@
   <main id="feed">
     <div class="empty" id="emptyState">
       <span class="empty-title">아직 대화가 없습니다</span>
-      아래 <b>@ChatGPT</b> 또는 <b>@전체</b>를 눌러 첫 안건을 던져보세요.
+      아래 <b>@ChatGPT</b> 또는 <b>@전체</b>를 눌러 첫 안건을 던져보세요.<br/><b>@Muse</b>를 붙이면 뮤즈 앱이 이 방을 읽고 답합니다.
     </div>
   </main>
 
@@ -214,11 +219,12 @@
     <div class="chips">
       <button class="chip gpt" data-mention="@ChatGPT">@ChatGPT</button>
       <button class="chip gem" data-mention="@Gemini">@Gemini</button>
+      <button class="chip muse" data-mention="@Muse">@Muse</button>
       <button class="chip all" data-mention="@전체">@전체</button>
       <button class="chip lulu" data-mention="@루루">@루루</button>
     </div>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="안건을 입력하세요. @전체 를 붙이면 두 AI가 답합니다."></textarea>
+      <textarea id="input" rows="1" placeholder="안건을 입력하세요. @전체 = 두 AI 응답, @Muse = 뮤즈 앱이 읽습니다."></textarea>
       <button class="send" id="sendBtn" disabled aria-label="전송">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 8 6 8-16-8z"/></svg>
       </button>
@@ -282,6 +288,9 @@ function personOf(m){
   if(s.includes("chatgpt")||s.includes("gpt")) return {cls:"gpt",name:"ChatGPT",initial:"G"};
   if(s.includes("gemini")||s.includes("제미나이")) return {cls:"gem",name:"Gemini",initial:"◆"};
   if(s.includes("루루")||s.includes("pickle")) return {cls:"lulu",name:"루루",initial:"L"};
+  if(s.includes("muse")||s.includes("뮤즈")) return {cls:"muse",name:"Muse",initial:"M"};
+  // 그 밖의 외부 에이전트(Claude·Agent·Cursor 등)도 같은 구분 색으로 표시
+  if(/claude|agent|cursor|copilot|aider|grok|perplexity/.test(s)) return {cls:"muse",name:(m.sender||"Agent").slice(0,20),initial:(m.sender||"A").slice(0,1).toUpperCase()};
   return {cls:"me",name:m.sender||"희재",initial:(m.sender||"희").slice(0,1)};
 }
 
@@ -445,6 +454,7 @@ async function send(){
   const wantsGpt = /@chatgpt|@gpt/i.test(text) || /@전체|@all|@모두/i.test(text);
   const wantsGem = /@gemini|@제미나이/i.test(text) || /@전체|@all|@모두/i.test(text);
   const wantsLulu = /@루루|@lulu/i.test(text);
+  const wantsMuse = /@muse|@뮤즈/i.test(text);
   if(wantsGpt||wantsGem){ setStatus("wait","응답 대기"); showTyping([wantsGpt?"ChatGPT":"", wantsGem?"Gemini":""].filter(Boolean)); }
 
   try{
@@ -453,6 +463,7 @@ async function send(){
     messages.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
     render(true);
     if(wantsLulu) copyText(agendaDigest(null), "루루에게 전달할 요약을 복사했습니다. 피클 앱에 붙여넣으세요.");
+    if(wantsMuse) toast("뮤즈 앱이 켜져 있으면 이 방을 읽고 답합니다(7초 자동 새로고침).", 3200);
     if(d.errors){
       const names=Object.keys(d.errors).map(k=>k==="chatgpt"?"ChatGPT":"Gemini").join("·");
       toast(names+" 응답 실패: "+Object.values(d.errors)[0].slice(0,80), 4200);
