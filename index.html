@@ -31,6 +31,7 @@
     --lulu:#c084fc;
     --muse:#f472b6;
     --nari:#fb923c;
+    --claude:#e87b53;
     --warn:#fbbf24;
     --danger:#f87171;
     --radius:16px;
@@ -92,12 +93,14 @@
   .msg.lulu .av{background:var(--lulu)}
   .msg.muse .av{background:var(--muse)}
   .msg.nari .av{background:var(--nari)}
+  .msg.claude .av{background:var(--claude)}
   .msg.me .av{background:#fff;color:#0e1116}
   .msg.gpt .who b{color:var(--gpt)}
   .msg.gem .who b{color:var(--gem)}
   .msg.lulu .who b{color:var(--lulu)}
   .msg.muse .who b{color:var(--muse)}
   .msg.nari .who b{color:var(--nari)}
+  .msg.claude .who b{color:var(--claude)}
   .who b{color:#c7d2e0;font-weight:700}
   .who time{color:#5f6b7d;font-weight:500;font-size:10.5px}
   .bubble{
@@ -111,6 +114,7 @@
   .msg.lulu .bubble{border-color:rgba(192,132,252,.22)}
   .msg.muse .bubble{border-color:rgba(244,114,182,.24)}
   .msg.nari .bubble{border-color:rgba(251,146,60,.26)}
+  .msg.claude .bubble{border-color:rgba(232,123,83,.28)}
   .msg.me .bubble{
     background:var(--me);border-color:var(--me);color:var(--me-txt);
     border-top-left-radius:var(--radius);border-top-right-radius:5px;
@@ -158,6 +162,7 @@
   .chip.lulu{color:var(--lulu);border-color:rgba(192,132,252,.3)}
   .chip.muse{color:var(--muse);border-color:rgba(244,114,182,.3)}
   .chip.nari{color:var(--nari);border-color:rgba(251,146,60,.32)}
+  .chip.claude{color:var(--claude);border-color:rgba(232,123,83,.32)}
   .chip.all{color:var(--warn);border-color:rgba(251,191,36,.3)}
   .composer{display:flex;gap:8px;align-items:flex-end}
   textarea{
@@ -223,7 +228,7 @@
   <main id="feed">
     <div class="empty" id="emptyState">
       <span class="empty-title">아직 대화가 없습니다</span>
-      아래 <b>@ChatGPT</b> 또는 <b>@전체</b>를 눌러 첫 안건을 던져보세요.<br/><b>@Muse</b>·<b>@나리</b>를 붙이면 해당 앱이 이 방을 읽고 답합니다.
+      아래 <b>@ChatGPT</b> 또는 <b>@전체</b>를 눌러 첫 안건을 던져보세요.<br/><b>@Muse</b>·<b>@나리</b>·<b>@Claude</b>를 붙이면 해당 앱이 이 방을 읽고 답합니다.
     </div>
   </main>
 
@@ -231,13 +236,14 @@
     <div class="chips">
       <button class="chip gpt" data-mention="@ChatGPT">@ChatGPT</button>
       <button class="chip gem" data-mention="@Gemini">@Gemini</button>
+      <button class="chip claude" data-mention="@Claude">@Claude</button>
       <button class="chip muse" data-mention="@Muse">@Muse</button>
       <button class="chip nari" data-mention="@나리">@나리</button>
       <button class="chip all" data-mention="@전체">@전체</button>
       <button class="chip lulu" data-mention="@루루">@루루</button>
     </div>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="안건을 입력하세요. @전체 = 두 AI 응답, @Muse·@나리 = 외부 AI 앱이 읽습니다."></textarea>
+      <textarea id="input" rows="1" placeholder="안건을 입력하세요. @전체 = 두 AI 응답, @Muse·@나리·@Claude = 외부 AI 앱이 읽습니다."></textarea>
       <button class="send" id="sendBtn" disabled aria-label="전송">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 8 6 8-16-8z"/></svg>
       </button>
@@ -302,9 +308,10 @@ function personOf(m){
   if(s.includes("gemini")||s.includes("제미나이")) return {cls:"gem",name:"Gemini",initial:"◆"};
   if(s.includes("루루")||s.includes("pickle")) return {cls:"lulu",name:"루루",initial:"L"};
   if(s.includes("muse")||s.includes("뮤즈")) return {cls:"muse",name:"Muse",initial:"M"};
+  if(s.includes("claude")) return {cls:"claude",name:"Claude",initial:"C"};
   if(s.includes("나리")||s.includes("nari")) return {cls:"nari",name:"나리",initial:"나"};
-  // 그 밖의 외부 에이전트(Claude·Agent·Cursor 등)도 같은 구분 색으로 표시
-  if(/claude|agent|cursor|copilot|aider|grok|perplexity/.test(s)) return {cls:"muse",name:(m.sender||"Agent").slice(0,20),initial:(m.sender||"A").slice(0,1).toUpperCase()};
+  // 그 밖의 외부 에이전트(Agent·Cursor 등)도 같은 구분 색으로 표시
+  if(/agent|cursor|copilot|aider|grok|perplexity/.test(s)) return {cls:"muse",name:(m.sender||"Agent").slice(0,20),initial:(m.sender||"A").slice(0,1).toUpperCase()};
   return {cls:"me",name:m.sender||"희재",initial:(m.sender||"희").slice(0,1)};
 }
 
