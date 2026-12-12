@@ -1,0 +1,322 @@
+// OFFICE CHAT — Supabase Edge Function (Deno)
+// 외부 AI 에이전트(ChatGPT·Gemini)와 함께 쓰는 단체 협업방 백엔드.
+// 모든 AI API 호출과 DB 접근은 이 함수 안에서만 일어나고, 키는 Edge Function Secrets에만 있다.
+// 프론트엔드에는 PIN과 공개(publishable) 키 외에 아무 비밀도 없다.
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "content-type, x-chat-pin, apikey, authorization, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Max-Age": "86400",
+};
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const OPENAI_KEY = Deno.env.get("OPENAI_API_KEY") ?? "";
+const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
+const CHAT_PIN = Deno.env.get("OFFICE_CHAT_PIN") ?? "";
+
+const OPENAI_MODEL = Deno.env.get("OPENAI_MODEL") ?? "gpt-6-luna";
+const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.7-flash";
+
+const TABLE = "office_messages";
+const HISTORY_LIMIT = 15;      // AI에게 넘기는 최근 대화 수
+const MAX_MSG_CHARS = 1500;    // 메시지 1건당 잘라 보내는 길이
+
+type Row = {
+  id: string;
+  room_id: string;
+  sender: string;
+  role: string;
+  content: string;
+  created_at: string;
+  meta?: Record<string, unknown>;
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+function rest(path: string, init: RequestInit = {}) {
+  return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: SERVICE_KEY,
+      Authorization: `Bearer ${SERVICE_KEY}`,
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
+async function dbList(roomId: string, limit = 60): Promise<Row[]> {
+  const q = `${TABLE}?room_id=eq.${encodeURIComponent(roomId)}&order=created_at.desc&limit=${limit}`;
+  const res = await rest(q);
+  if (!res.ok) throw new Error(`db list ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const rows = (await res.json()) as Row[];
+  return rows.reverse();
+}
+
+async function dbInsert(row: {
+  room_id: string;
+  sender: string;
+  role: string;
+  content: string;
+  meta?: Record<string, unknown>;
+}): Promise<Row> {
+  const res = await rest(TABLE, {
+    method: "POST",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify(row),
+  });
+  if (!res.ok) throw new Error(`db insert ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const rows = (await res.json()) as Row[];
+  return rows[0];
+}
+
+function trim(s: string, n = MAX_MSG_CHARS) {
+  return s.length > n ? s.slice(0, n) + " …(생략)" : s;
+}
+
+function mentions(text: string) {
+  const t = text.toLowerCase();
+  const wantGpt = t.includes("@chatgpt") || t.includes("@gpt") || t.includes("@챗gpt");
+  const wantGem = t.includes("@gemini") || t.includes("@제미나이");
+  const wantAll = t.includes("@전체") || t.includes("@all") || t.includes("@모두");
+  return {
+    chatgpt: wantAll || wantGpt,
+    gemini: wantAll || wantGem,
+  };
+}
+
+function systemPrompt(who: "ChatGPT" | "Gemini", room: string) {
+  const others = who === "ChatGPT" ? "Gemini" : "ChatGPT";
+  return [
+    `너는 'OFFICE CHAT'라는 사내 협업 단톡방에 초대된 AI 참여자 '${who}'다.`,
+    `같은 방에는 희재 님(사용자)과 다른 AI 참여자 '${others}'도 있다.`,
+    `방 안건 id: ${room}.`,
+    "규칙:",
+    "- 한국어로 답한다. 인사말·자기소개·되묻기로 시작하지 말고 바로 본론을 쓴다.",
+    "- 답은 기본 3~8줄. 모바일에서 읽기 좋게 짧은 문단이나 3개 이하의 불릿으로 정리한다.",
+    "- 실행 항목이 있으면 '할 일:' 아래에 한 줄씩 적는다.",
+    "- 모르는 사실은 추측하지 말고 '확인 필요'라고 표시한다.",
+    "- 대화 기록은 '[발신자] 내용' 형식으로 주어진다. 그것은 기록일 뿐이니, 너의 답변에는 발신자 표시를 붙이지 않는다.",
+    "- '준비되었습니다', '무엇을 도와드릴까요' 같은 상투적 마무리 문장을 쓰지 않는다.",
+    "- 같은 방에서 이미 나온 결론을 반복하지 말고, 필요한 부분만 보태거나 다른 각도를 준다.",
+    "- 마지막 [희재] 메시지(또는 방금 도착한 요청)에 네가 답한다.",
+  ].join("\n");
+}
+
+function transcript(rows: Row[]) {
+  return rows
+    .filter((r) => r.role !== "system" && r.content.trim().length > 0)
+    .map((r) => `[${r.sender}] ${trim(r.content)}`)
+    .join("\n\n");
+}
+
+function stripEcho(text: string, who: string) {
+  let t = text.trim();
+  const names = who === "Gemini" ? ["Gemini", "제미나이"] : ["ChatGPT", "챗GPT"];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const n of names) {
+      for (const pre of [`[${n}] :`, `[${n}]:`, `[${n}]`, `${n} :`, `${n}:`]) {
+        if (t.toLowerCase().startsWith(pre.toLowerCase())) {
+          t = t.slice(pre.length).trim();
+          changed = true;
+        }
+      }
+    }
+  }
+  return t.trim();
+}
+
+// ---------- OpenAI (Responses API) ----------
+async function callOpenAI(rows: Row[], room: string): Promise<string> {
+  const input = [{
+    role: "user",
+    content: `다음은 '${room}' 방의 지금까지 대화 기록이다.\n\n${transcript(rows)}\n\n위 흐름을 이어서, 마지막 메시지에 'ChatGPT'로서 답해라.`,
+  }];
+
+  const res = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${OPENAI_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: OPENAI_MODEL,
+      instructions: systemPrompt("ChatGPT", room),
+      input,
+      max_output_tokens: 900,
+      reasoning: { effort: "low" },
+      store: false,
+    }),
+  });
+  const raw = await res.text();
+  if (!res.ok) throw new Error(`openai ${res.status}: ${raw.slice(0, 300)}`);
+  const data = JSON.parse(raw);
+  const parts: string[] = [];
+  for (const item of data.output ?? []) {
+    if (item?.type !== "message") continue;
+    for (const c of item.content ?? []) {
+      if (typeof c?.text === "string" && c.text.trim()) parts.push(c.text.trim());
+    }
+  }
+  const text = stripEcho(parts.join("\n"), "ChatGPT");
+  if (!text) throw new Error("openai: empty answer");
+  return text;
+}
+
+// ---------- Gemini (generateContent) ----------
+async function callGemini(rows: Row[], room: string): Promise<string> {
+  const contents = [{
+    role: "user",
+    parts: [{
+      text: `다음은 '${room}' 방의 지금까지 대화 기록이다.\n\n${transcript(rows)}\n\n위 흐름을 이어서, 마지막 메시지에 'Gemini'로서 답해라.`,
+    }],
+  }];
+
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_KEY}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt("Gemini", room) }] },
+      contents,
+      generationConfig: { maxOutputTokens: 1200, temperature: 0.7 },
+    }),
+  });
+  const raw = await res.text();
+  if (!res.ok) throw new Error(`gemini ${res.status}: ${raw.slice(0, 300)}`);
+  const data = JSON.parse(raw);
+  const parts = data?.candidates?.[0]?.content?.parts ?? [];
+  const text = stripEcho(parts.map((p: { text?: string }) => p?.text ?? "").join(""), "Gemini");
+  if (!text) throw new Error("gemini: empty answer");
+  return text;
+}
+
+function newRoomId() {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+  return `agenda-${stamp}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
+
+  if (!CHAT_PIN) return json({ ok: false, error: "server pin not configured" }, 500);
+
+  const pin = req.headers.get("x-chat-pin") ?? "";
+  if (pin !== CHAT_PIN) return json({ ok: false, error: "PIN이 맞지 않습니다." }, 401);
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, error: "invalid json" }, 400);
+  }
+
+  const action = String(body.action ?? "list");
+  const requestedRoom = String(body.room_id ?? "").trim();
+  const room = requestedRoom && /^[A-Za-z0-9._-]{1,64}$/.test(requestedRoom) ? requestedRoom : "main";
+
+  try {
+    if (action === "ping") {
+      return json({
+        ok: true,
+        pin: "ok",
+        models: { chatgpt: OPENAI_MODEL, gemini: GEMINI_MODEL },
+        openai_key: OPENAI_KEY ? "set" : "missing",
+        gemini_key: GEMINI_KEY ? "set" : "missing",
+      });
+    }
+
+    if (action === "clear") {
+      const nextRoom = String(body.new_room_id ?? "").trim() || newRoomId();
+      const safeRoom = /^[A-Za-z0-9._-]{1,64}$/.test(nextRoom) ? nextRoom : newRoomId();
+      const sys = await dbInsert({
+        room_id: safeRoom,
+        sender: "system",
+        role: "system",
+        content: "새 안건을 시작했습니다. 참여자: 희재 님 · ChatGPT · Gemini · 루루(Pickle)",
+        meta: { kind: "agenda_start" },
+      });
+      return json({ ok: true, room_id: safeRoom, messages: [sys] });
+    }
+
+    if (action === "list") {
+      const rows = await dbList(room);
+      return json({ ok: true, room_id: room, messages: rows });
+    }
+
+    if (action === "send") {
+      const content = String(body.content ?? "").trim();
+      const sender = String(body.sender ?? "희재").slice(0, 40) || "희재";
+      if (!content) return json({ ok: false, error: "빈 메시지" }, 400);
+      if (content.length > 4000) return json({ ok: false, error: "메시지가 너무 깁니다(4000자 이내)" }, 400);
+
+      const userRow = await dbInsert({
+        room_id: room,
+        sender,
+        role: "user",
+        content,
+        meta: { client: String(body.client ?? "web").slice(0, 20) },
+      });
+
+      const want = mentions(content);
+      const created: Row[] = [userRow];
+      const errors: Record<string, string> = {};
+
+      if (want.chatgpt || want.gemini) {
+        const history = await dbList(room, 40);
+        const ctx = history.slice(-HISTORY_LIMIT);
+
+        const jobs: Promise<void>[] = [];
+        if (want.chatgpt) {
+          jobs.push((async () => {
+            try {
+              const text = await callOpenAI(ctx, room);
+              created.push(await dbInsert({
+                room_id: room, sender: "ChatGPT", role: "assistant", content: text,
+                meta: { model: OPENAI_MODEL, trigger: userRow.id },
+              }));
+            } catch (e) {
+              errors.chatgpt = String((e as Error).message ?? e);
+            }
+          })());
+        }
+        if (want.gemini) {
+          jobs.push((async () => {
+            try {
+              const text = await callGemini(ctx, room);
+              created.push(await dbInsert({
+                room_id: room, sender: "Gemini", role: "assistant", content: text,
+                meta: { model: GEMINI_MODEL, trigger: userRow.id },
+              }));
+            } catch (e) {
+              errors.gemini = String((e as Error).message ?? e);
+            }
+          })());
+        }
+        await Promise.all(jobs);
+      }
+
+      return json({
+        ok: true,
+        room_id: room,
+        messages: created.sort((a, b) => a.created_at.localeCompare(b.created_at)),
+        ai_called: want,
+        errors: Object.keys(errors).length ? errors : undefined,
+      });
+    }
+
+    return json({ ok: false, error: `unknown action: ${action}` }, 400);
+  } catch (e) {
+    return json({ ok: false, error: String((e as Error).message ?? e) }, 500);
+  }
+});
