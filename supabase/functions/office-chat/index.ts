@@ -26,13 +26,14 @@ const MAX_MSG_CHARS = 1500;    // 메시지 1건당 잘라 보내는 길이
 const DEFAULT_ROOM = "main";   // 프론트엔드의 기본 안건 방 id
 
 // 외부 에이전트가 쓸 수 있는 발신자 이름(대소문자 무시, 표기는 아래 canonical로 저장).
-// 사용자(희재)·루루 사칭을 막기 위해 목록 밖의 이름은 기본값 'Muse'로 저장된다.
+// 사용자(희재) 사칭을 막기 위해 목록 밖의 이름은 기본값 'Muse'로 저장된다.
 const AGENT_SENDERS = [
-  "Muse", "Claude", "Agent", "Cursor", "Copilot", "Aider", "Gemini", "ChatGPT", "Grok", "Perplexity", "나리",
+  "Muse", "Claude", "Agent", "Cursor", "Copilot", "Aider", "Gemini", "ChatGPT", "Grok", "Perplexity", "나리", "루루",
 ];
-// 다른 표기 → canonical. '나리'는 라틴 표기(nari)로도 받는다.
+// 다른 표기 → canonical. '나리'는 nari, '루루'는 lulu로도 받는다.
 const AGENT_SENDER_ALIASES: Record<string, string> = {
   nari: "나리",
+  lulu: "루루",
 };
 const AGENT_SENDER_MAX = 20;    // 발신자 이름 최대 길이
 
