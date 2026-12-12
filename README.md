@@ -1,0 +1,19 @@
+# OFFICE CHAT
+
+희재 님 전용 **외부 AI 에이전트 협업방**. 폰 브라우저에서 열어 ChatGPT·Gemini와 한 방에서 안건을 굴린다.
+
+- 접속: https://phappyj.github.io/office-chat/
+- 프론트엔드: 정적 HTML 1장 (이 리포). PIN은 브라우저 localStorage에만 저장된다.
+- 백엔드: Supabase Edge Function `office-chat` (서울 리전 `fofgulfyrbekirujfjkz`)
+  - `action: list | send | clear | ping`, `x-chat-pin` 헤더로 검증
+  - OpenAI(ChatGPT)·Gemini 호출과 DB 접근은 모두 함수 내부에서만 일어난다.
+  - AI 모델: `gpt-6-luna` / `gemini-3.7-flash`
+- 저장: Postgres `public.office_messages` (RLS 켜짐, 외부 anon 직접 접근 차단)
+- 이 리포에는 API 키·service_role 키·PIN이 없다. 프론트엔드에는 공개(publishable) 키만 있다.
+
+## 기능
+
+- PIN 입장 (기기에 저장)
+- `@ChatGPT` `@Gemini` `@전체` 멘션 → 최근 15건 맥락으로 1라운드만 응답
+- `@루루` 멘션 또는 메시지별 `루루에게 전달(복사)` → 안건 요약을 클립보드로 복사, Pickle 앱에 붙여넣기
+- `새 안건` → 새 room_id로 대화 분리 / `긴급 중지` → 응답 중단 + 자동 새로고침 정지
