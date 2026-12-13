@@ -200,6 +200,18 @@
   .gate-err{min-height:18px;font-size:12px;color:var(--danger);margin-top:10px}
   .gate-foot{margin-top:22px;font-size:11px;color:#4f5a6a;line-height:1.7}
 
+  /* ── 새 메시지 알림(위로 올려 읽는 중) ── */
+  .newpill{
+    position:fixed;right:14px;bottom:calc(112px + env(safe-area-inset-bottom));z-index:24;
+    display:inline-flex;align-items:center;gap:5px;
+    border:1px solid rgba(96,165,250,.42);background:#1b2634;color:#cfe0ff;
+    font-family:inherit;font-size:12px;font-weight:700;padding:8px 13px;border-radius:999px;
+    cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.45);animation:pillIn .18s ease-out;
+  }
+  .newpill[hidden]{display:none}
+  .newpill:active{transform:scale(.97)}
+  @keyframes pillIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
   /* ── 토스트 ── */
   .toast{
     position:fixed;left:50%;bottom:calc(104px + env(safe-area-inset-bottom));transform:translate(-50%,14px);
@@ -264,6 +276,8 @@
   </div>
 </div>
 
+<button class="newpill" id="newPill" hidden aria-label="새 메시지로 이동">↓ 새 메시지</button>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -284,6 +298,11 @@ let abortCtl = null;
 let pollTimer = null;
 let lastSig = "";
 let loadSeq = 0;
+/* 스크롤 위치 보존용 상태 */
+let renderedIds = [];      // 지금 화면에 그려져 있는 메시지 id 순서
+let lastDayRendered = "";   // 마지막으로 그린 날짜 구분선
+let stickBottom = true;     // 사용자가 바닥(최신 글)을 보고 있는가
+let seenCount = 0;          // 바닥에서 마지막으로 본 메시지 개수
 
 /* ── 유틸 ── */
 function esc(s){return String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -362,50 +381,110 @@ function setStatus(kind, text){
   $("statusText").textContent = text;
 }
 
-/* ── 렌더 ── */
-function render(force){
-  const emptyEl = $("emptyState");
-  const sig = messages.map(m=>m.id).join("|");
-  if(!force && sig === lastSig) return;
-  lastSig = sig;
-  feed.querySelectorAll(".msg,.sysline,.day,.typing").forEach(n=>n.remove());
-  if(!messages.length){ if(emptyEl) emptyEl.style.display=""; return; }
-  if(emptyEl) emptyEl.style.display="none";
+/* ── 렌더 (스크롤 위치 보존) ── */
+function nearBottom(px=120){
+  return (feed.scrollHeight - feed.scrollTop - feed.clientHeight) <= px;
+}
+function hideNewPill(){ const p=$("newPill"); if(p) p.hidden = true; }
+function showNewPill(n){
+  const p=$("newPill"); if(!p) return;
+  p.textContent = n>0 ? ("↓ 새 메시지 "+n) : "↓ 새 메시지";
+  p.hidden = false;
+}
+function scrollToBottom(smooth){
+  stickBottom = true;
+  seenCount = messages.length;
+  hideNewPill();
+  if(smooth && typeof feed.scrollTo==="function") feed.scrollTo({top:feed.scrollHeight, behavior:"smooth"});
+  else feed.scrollTop = feed.scrollHeight;
+}
 
-  let lastDay = "";
-  const frag = document.createDocumentFragment();
-  for(const m of messages){
-    const p = personOf(m);
+function bubbleNode(m){
+  const p = personOf(m);
+  const el=document.createElement("div");
+  el.className="msg "+(p.cls==="sys"?"":p.cls);
+  const tools = document.createElement("div");
+  tools.className="tools";
+  const copyBtn=document.createElement("button");
+  copyBtn.className="tool"; copyBtn.textContent="루루에게 전달(복사)";
+  copyBtn.onclick=()=>copyForLulu(m);
+  const copyRaw=document.createElement("button");
+  copyRaw.className="tool"; copyRaw.textContent="복사";
+  copyRaw.onclick=()=>copyText(m.content, "메시지를 복사했습니다");
+  tools.append(copyBtn, copyRaw);
+
+  el.innerHTML = `
+    <div class="who"><span class="av">${esc(p.initial)}</span><b>${esc(p.name)}</b><time>${fmtTime(m.created_at)}</time></div>
+    <div class="bubble">${md(m.content)}</div>
+  `;
+  el.appendChild(tools);
+  return el;
+}
+
+function appendParts(list, frag, state){
+  for(const m of list){
     if(m.role==="system"){
       const el=document.createElement("div");
       el.className="sysline"; el.textContent=m.content; frag.appendChild(el); continue;
     }
     const day = fmtDay(m.created_at);
-    if(day && day!==lastDay){
-      lastDay=day;
+    if(day && day!==state.lastDay){
+      state.lastDay=day;
       const d=document.createElement("div"); d.className="day"; d.textContent=day; frag.appendChild(d);
     }
-    const el=document.createElement("div");
-    el.className="msg "+(p.cls==="sys"?"":p.cls);
-    const tools = document.createElement("div");
-    tools.className="tools";
-    const copyBtn=document.createElement("button");
-    copyBtn.className="tool"; copyBtn.textContent="루루에게 전달(복사)";
-    copyBtn.onclick=()=>copyForLulu(m);
-    const copyRaw=document.createElement("button");
-    copyRaw.className="tool"; copyRaw.textContent="복사";
-    copyRaw.onclick=()=>copyText(m.content, "메시지를 복사했습니다");
-    tools.append(copyBtn, copyRaw);
-
-    el.innerHTML = `
-      <div class="who"><span class="av">${esc(p.initial)}</span><b>${esc(p.name)}</b><time>${fmtTime(m.created_at)}</time></div>
-      <div class="bubble">${md(m.content)}</div>
-    `;
-    el.appendChild(tools);
-    frag.appendChild(el);
+    frag.appendChild(bubbleNode(m));
   }
-  feed.appendChild(frag);
-  feed.scrollTop = feed.scrollHeight;
+}
+
+function render(force){
+  const emptyEl = $("emptyState");
+  const ids = messages.map(m=>m.id);
+  const sig = ids.join("|");
+  if(!force && sig === lastSig) return false;   // 새 메시지 없음 → DOM 건드리지 않음(스크롤 유지)
+
+  // 앞부분이 그대로면 새로 온 메시지만 덧붙인다. 전체 다시 그리기가 스크롤 튐의 주 원인이었다.
+  const canAppend = !force && ids.length > renderedIds.length && renderedIds.every((id,i)=>id===ids[i]);
+  const wasBottom = stickBottom;
+
+  if(!messages.length){
+    feed.querySelectorAll(".msg,.sysline,.day,.typing").forEach(n=>n.remove());
+    if(emptyEl) emptyEl.style.display="";
+    renderedIds=[]; lastSig=sig; lastDayRendered=""; seenCount=0;
+    hideNewPill();
+    return true;
+  }
+  if(emptyEl) emptyEl.style.display="none";
+
+  const prevTop = feed.scrollTop;
+
+  if(canAppend){
+    feed.querySelectorAll(".typing").forEach(n=>n.remove());
+    const frag = document.createDocumentFragment();
+    const state = {lastDay:lastDayRendered};
+    appendParts(messages.slice(renderedIds.length), frag, state);
+    lastDayRendered = state.lastDay;
+    feed.appendChild(frag);        // 아래에 붙기만 하므로 읽던 위치는 그대로
+  } else {
+    feed.querySelectorAll(".msg,.sysline,.day,.typing").forEach(n=>n.remove());
+    const frag = document.createDocumentFragment();
+    const state = {lastDay:""};
+    appendParts(messages, frag, state);
+    lastDayRendered = state.lastDay;
+    feed.appendChild(frag);
+    // 위쪽 내용은 그대로 다시 그렸으므로 같은 scrollTop = 같은 지점
+    if(!wasBottom) feed.scrollTop = Math.min(prevTop, Math.max(0, feed.scrollHeight - feed.clientHeight));
+  }
+
+  renderedIds = ids;
+  lastSig = sig;
+
+  if(wasBottom){
+    scrollToBottom();
+  }else{
+    const unseen = Math.max(0, ids.length - seenCount);
+    if(unseen>0) showNewPill(unseen); else hideNewPill();
+  }
+  return true;
 }
 
 function showTyping(names){
@@ -415,7 +494,7 @@ function showTyping(names){
   el.className="typing";
   el.innerHTML = `<i></i><i></i><i></i> <span>${esc(names.join(" · "))} 응답 중…</span>`;
   feed.appendChild(el);
-  feed.scrollTop = feed.scrollHeight;
+  if(stickBottom) scrollToBottom();
 }
 
 /* ── 클립보드 ── */
@@ -452,7 +531,7 @@ async function load({quiet=false}={}){
     room = d.room_id || room;
     localStorage.setItem(LS_ROOM, room);
     $("roomLabel").textContent = roomLabel(room);
-    render(true);
+    render();                       // 7초 폴링: 바뀐 게 없으면 DOM 그대로, 새 글만 덧붙임
     setStatus("on", paused ? "중지됨" : "연결됨");
   }catch(e){
     if(mySeq !== loadSeq) return;
@@ -470,7 +549,9 @@ async function send(){
 
   // 낙관적 표시
   const optimistic = {id:"tmp-"+Date.now(), room_id:room, sender:"희재", role:"user", content:text, created_at:new Date().toISOString()};
-  messages.push(optimistic); render();
+  messages.push(optimistic);
+  stickBottom = true;               // 방금 내가 보낸 메시지 → 맨 아래로
+  render();
 
   const wantsGpt = /@chatgpt|@gpt/i.test(text) || /@전체|@all|@모두/i.test(text);
   const wantsGem = /@gemini|@제미나이/i.test(text) || /@전체|@all|@모두/i.test(text);
@@ -574,7 +655,7 @@ $("newAgenda").addEventListener("click", async ()=>{
     const d = await api({action:"clear", room_id:room}, {timeout:20000});
     room = d.room_id; loadSeq++; localStorage.setItem(LS_ROOM, room);
     $("roomLabel").textContent = roomLabel(room);
-    messages = d.messages || []; render(true);
+    messages = d.messages || []; stickBottom = true; render(true);
     toast("새 안건을 시작했습니다");
   }catch(e){ toast("새 안건 실패: "+e.message); }
 });
@@ -598,6 +679,14 @@ $("stopBtn").addEventListener("click", ()=>{
 });
 
 $("refreshBtn").addEventListener("click", ()=>load());
+
+/* 바닥 감지·새 메시지 알림 */
+feed.addEventListener("scroll", ()=>{
+  stickBottom = nearBottom();
+  if(stickBottom){ seenCount = messages.length; hideNewPill(); }
+}, {passive:true});
+$("newPill").addEventListener("click", ()=>scrollToBottom(true));
+
 document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible" && pin && !paused) load({quiet:true}); });
 
 $("pinForm").addEventListener("submit", (e)=>{ e.preventDefault(); unlock($("pinInput").value); });
