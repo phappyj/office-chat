@@ -1224,7 +1224,7 @@ function renderKeys(){
   el.innerHTML = [
     row("ChatGPT", d.openai_key, d.models?.chatgpt),
     row("Gemini", d.gemini_key, d.models?.gemini),
-    d.anthropic_key ? row("Claude", d.anthropic_key, d.models?.claude) : 'Claude: <span class="soft">Claude 앱에서 답함</span> <small>(무료 경로 · 서버 키 없음)</small>',
+    d.anthropic_key==="set" ? row("Claude", "set", d.models?.claude) : 'Claude: <span class="soft">Claude 앱에서 답함</span> <small>(서버 키 없음 · 무료 경로)</small>',
   ].join("<br>");
 }
 async function refreshPing(){ try{ lastPing=await api({action:"ping"},{timeout:15000, abortable:false}); }catch(_){} renderKeys(); }
